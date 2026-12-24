@@ -2,7 +2,7 @@
 # Build release files only from the requested commit. No upload or live service.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-root=$PWD
+root=$(pwd -P)
 if [[ "$(git rev-parse --show-toplevel)" != "$root" || -n "$(git status --porcelain)" ]]; then
     echo "Run from a clean Codex Reset Guard checkout to package HEAD." >&2
     exit 1
