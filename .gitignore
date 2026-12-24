@@ -1,0 +1,31 @@
+# macOS, IDEs and build output
+.DS_Store
+/Release/
+/build/
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+__pycache__/
+*.py[cod]
+.venv/
+*.app/
+*.dSYM/
+*.zip
+*.dmg
+
+# Local configuration and guard state
+.env
+.env.*
+.codex/
+*.key
+*.p12
+*.pem
+*.log
+*.sock
+*.jsonl
+auth.json
+guard.lock
+pending
+history/

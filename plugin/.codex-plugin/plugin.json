@@ -1,0 +1,12 @@
+{
+  "name": "codex-reset-guard",
+  "version": "0.7.0",
+  "description": "Monitor Codex quota on macOS and use existing or newly granted resets within a fixed time and card budget.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Codex 额度守护",
+    "shortDescription": "查询 Codex 额度，确认方案后按本轮上限自动用卡。",
+    "category": "Productivity",
+    "defaultPrompt": ["查看我的 Codex 额度", "帮我推荐一套额度守护方案", "打开额度守护面板"]
+  }
+}

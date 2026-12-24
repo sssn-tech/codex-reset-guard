@@ -1,0 +1,176 @@
+#!/usr/bin/python3
+"""Local macOS Codex Guard client. All successful and rejected requests return JSON."""
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+SOCKET = Path.home() / "Library/Application Support/CodexResetGuard/control.sock"
+APP = "Codex 额度守护.app"
+
+def finish(obj):
+    print(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+    sys.exit(0 if obj.get("ok") else 3 if obj.get("error") == "confirmation_required" else 1)
+
+def launch(want_ui=False):
+    # A standalone install needs only this client and its sibling daemon.
+    # The desktop distribution can also start the core without creating NSApp.
+    daemon = HERE/"codex-guardd"
+    if daemon.is_file():
+        command=[str(daemon)]
+    else:
+        app = HERE.parent.parent if HERE.name=="Resources" and HERE.parent.name=="Contents" else HERE.parent/"build"/APP
+        embedded = app/"Contents/MacOS/ResetGuard"
+        if want_ui and not embedded.is_file() and (HERE/"launch.sh").is_file():
+            subprocess.run(["/bin/bash",str(HERE/"launch.sh"),"--build-only"],check=True,stdout=sys.stderr)
+            embedded = Path.home()/"Library/Caches/CodexResetGuard"/APP/"Contents/MacOS/ResetGuard"
+        if embedded.is_file():
+            command=[str(embedded),"--serve"]
+        else:
+            if not (HERE/"build-cli.sh").is_file():
+                finish(dict(ok=False,error="daemon_missing"))
+            target = Path.home()/"Library/Caches/CodexResetGuard/cli"
+            daemon = target/"codex-guardd"
+            files = [HERE/"build-cli.sh",HERE/"codex-guard",*(HERE/"Sources").glob("*.swift")]
+            if not daemon.exists() or any(f.stat().st_mtime>daemon.stat().st_mtime for f in files):
+                subprocess.run(["/bin/bash",str(HERE/"build-cli.sh"),str(target)],check=True,stdout=sys.stderr)
+            command=[str(daemon)]
+    subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL,cwd=Path.home(),start_new_session=True,close_fds=True)
+
+def send(req):
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+        conn.settimeout(70)
+        conn.connect(str(SOCKET))
+        conn.sendall(json.dumps(req).encode()+b"\n")
+        line = conn.makefile("rb").readline(65536)
+        return json.loads(line)
+
+def main():
+    p=argparse.ArgumentParser(prog="codex-guard",allow_abbrev=False,description="Control the same Codex Guard session as the macOS panel. Output is JSON.")
+    commands=p.add_subparsers(dest="command",required=True)
+    for name,help_text in [
+        ("history","List this account’s local reset history, newest first."),
+        ("status","Read cached state without launching or redeeming."),
+        ("refresh","Read quota without redeeming or showing the panel."),
+        ("unlock","After manually reviewing a pending reset, unlock interactively."),
+        ("shutdown","Exit the idle headless service."),
+        ("show","Show or launch the panel."),
+        ("hide","Hide the panel. Requires background mode."),
+        ("configure","Edit settings without starting."),
+        ("start","Start a capped session. Default 8 hours, including future resets."),
+        ("stop","Stop monitoring or cancel a confirmation.")]:
+        c=commands.add_parser(name,help=help_text,allow_abbrev=False)
+        c.add_argument("--json",action="store_true",help=argparse.SUPPRESS)
+        if name=="history":
+            c.add_argument("--limit",type=int,default=20,help="Number of recent entries (1–200, default 20)")
+        if name in ("configure","start"):
+            start=name=="start"
+            c.add_argument("--threshold",type=int,required=start,help="Strictly below this remaining percentage (2–100)")
+            c.add_argument("--duration",help="8h by default. Examples: 45m, 12h, 2d, forever")
+            c.add_argument("--max",type=int,dest="maximum",required=start,help="Maximum resets this session")
+            c.add_argument("--interval","--interval-seconds",type=int,dest="intervalSeconds",help="Seconds between checks (1–300, default 60)")
+            c.add_argument("--background",choices=("on","off"))
+            c.add_argument("--pin",dest="pinned",choices=("on","off"))
+            c.add_argument("--account-ref",dest="accountRef",help="Bind approval to the exact login from refresh")
+            c.add_argument("--account-suffix",dest="accountSuffix",help="Require the displayed account suffix")
+            if start:
+                c.add_argument("--allow-reset",dest="allowReset",action="store_true",help="Explicitly authorize this session, including new cards")
+                c.add_argument("--allow-high",dest="allowHigh",action="store_true",help="Confirm a threshold above 10%%")
+                c.add_argument("--allow-immediate",dest="allowImmediate",action="store_true",help="Authorize using one reset immediately if already below the threshold")
+            else:
+                c.add_argument("--language",choices=("zh","en"))
+    req={k:v for k,v in vars(p.parse_args()).items() if v is not None and k!="json"}
+    name=req["command"]
+    if "pinned" in req: req["pinned"]=req["pinned"]=="on"
+    if "background" in req: req["background"]=req["background"]=="on"
+    if not 1 <= req.get("intervalSeconds",60) <= 300:
+        finish(dict(ok=False,error="invalid_interval"))
+    if "duration" in req and req["duration"]!="forever" and not re.fullmatch(r"[1-9][0-9]{0,5}[mhd]",req["duration"]):
+        finish(dict(ok=False,error="invalid_duration"))
+    if not 2 <= req.get("threshold",2) <= 100 or not 1 <= req.get("maximum",1) <= 2**31-1:
+        finish(dict(ok=False,error="invalid_settings"))
+    def status(): return send({"command":"status"})
+    try:
+        state=status()
+    except (ConnectionRefusedError,FileNotFoundError):
+        if name in ("stop","status","hide","shutdown"):
+            finish(dict(ok=name!="hide",online=False,running=False,**({"error":"offline"} if name=="hide" else {})))
+        launch(name=="show")
+        for _ in range(100):
+            time.sleep(.1)
+            try:
+                state=status()
+                break
+            except (ConnectionRefusedError,FileNotFoundError): pass
+        else: finish(dict(ok=False,error="app_unavailable"))
+    if name=="status": finish(state)
+    if name=="start" and not state.get("serviceVersion"):
+        finish(dict(ok=False,error="service_update_required"))
+    if name=="show" and state.get("uiAvailable") is False and (HERE/"launch.sh").is_file():
+        if state.get("running") or state.get("checking"):
+            finish(dict(ok=False,error="standalone_active",hint="Keep using the CLI until this session ends."))
+        result=send({"command":"shutdown"})
+        if not result.get("ok"): finish(result)
+        for _ in range(30):
+            if not SOCKET.exists(): break
+            time.sleep(.1)
+        if SOCKET.exists(): finish(dict(ok=False,error="standalone_active"))
+        launch(True)
+        for _ in range(100):
+            time.sleep(.1)
+            try:
+                state=status()
+                break
+            except (ConnectionRefusedError,FileNotFoundError): pass
+        else: finish(dict(ok=False,error="app_unavailable"))
+    if name in ("start","refresh","configure","history","unlock"):
+        deadline=time.monotonic()+60
+        waited=False
+        def initializing():
+            return state.get("stale") and "updatedAt" not in state and "message" not in state and not state.get("locked")
+        while (initializing() or state.get("checking")) and not state.get("running") and time.monotonic()<deadline:
+            time.sleep(.2)
+            state=status()
+            waited=True
+        if name=="refresh" and waited and not state.get("checking") and not state.get("stale"):
+            finish(state)
+    if name=="unlock":
+        if not state.get("locked"): finish(dict(ok=False,error="not_reviewable"))
+        if not state.get("lockedForCurrentAccount"): finish(dict(ok=False,error="original_account_required"))
+        if not sys.stdin.isatty(): finish(dict(ok=False,error="review_required"))
+        print("Verify the last request in Codex usage history. Type REVIEWED to unlock without retrying:",file=sys.stderr)
+        if sys.stdin.readline().strip()!="REVIEWED": finish(dict(ok=False,error="cancelled"))
+        req["reviewed"]=True
+    if name=="start" and not state.get("running") and not state.get("confirming"):
+        # Only retry reads. Never resend a start or another write after a transport error.
+        if state.get("stale") or time.time()-state.get("updatedAt",0)>15:
+            state=send({"command":"refresh"})
+            if not state.get("ok"): finish(state)
+        if state.get("accountRef"): req.setdefault("accountRef",state["accountRef"])
+        if not req.get("allowReset"):
+            if not sys.stdin.isatty():
+                finish(dict(ok=False,error="authorization_required"))
+            identity=state.get("accountSuffix")
+            if identity: req.setdefault("accountSuffix",identity)
+            low=state.get("remaining",101)<req["threshold"] and state.get("resets",0)>0
+            warning=" This may consume one reset immediately." if low else ""
+            text=(f"Account ...{identity or 'hidden'}: below {req['threshold']}%, use up to {req['maximum']} resets "
+                  f"including new grants for {req.get('duration','8h')}. Current remaining: {state.get('remaining','?')}%.{warning}")
+            if req["threshold"]>10: text+=" Unusual threshold above 10%."
+            if req.get("duration")=="forever": text+=" No automatic expiry."
+            print(text+" Type YES to start:",file=sys.stderr)
+            if sys.stdin.readline().strip()!="YES": finish(dict(ok=False,error="cancelled"))
+            req.update(allowReset=True,allowImmediate=low,allowHigh=req["threshold"]>10)
+    finish(send(req))
+
+if __name__ == "__main__":
+    try: main()
+    except (OSError,subprocess.CalledProcessError,ValueError) as e:
+        finish(dict(ok=False,error="transport_error",detail=type(e).__name__,hint="Check status before retrying."))
