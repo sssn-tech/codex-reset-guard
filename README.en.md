@@ -5,9 +5,7 @@
 An unofficial macOS utility that monitors Codex quota and redeems available reset credits under a per-session limit. Use the menu bar app, a standalone CLI, or a Codex Skill that suggests a plan and waits for your approval.
 
 <p align="center">
-  <img src="docs/images/en.png" width="320" alt="Idle desktop panel with a simulated account">
-  &nbsp;
-  <img src="docs/images/active-en.png" width="320" alt="Active session with poll countdown, remaining time and reset count">
+  <img src="docs/images/walkthrough-en.gif" width="900" alt="Simulated session. Start monitoring at 12%. When quota drops to 4%, below the 5% threshold, the guard redeems one credit, verifies a refill to 100% and stops.">
 </p>
 
 > [!IMPORTANT]

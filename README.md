@@ -5,9 +5,7 @@
 一款非官方的 macOS 工具。在 Codex 主额度低于你设定的百分比时，自动使用账号里已有的重置卡。可以使用菜单栏面板、独立命令行，或让 Codex Agent 先给出方案，等你确认后再开始。
 
 <p align="center">
-  <img src="docs/images/zh.png" width="320" alt="未开启守护时的中文面板，使用示例账号">
-  &nbsp;
-  <img src="docs/images/active.png" width="320" alt="守护中，显示轮询倒计时、本轮用卡数与剩余时长">
+  <img src="docs/images/walkthrough-zh.gif" width="900" alt="模拟演示：点击开始守护，额度从 12% 降到 4%，低于 5% 阈值后自动兑换 1 张卡，额度恢复到 100% 并结束本轮守护。">
 </p>
 
 > [!IMPORTANT]

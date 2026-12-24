@@ -1,4 +1,4 @@
-.PHONY: help app cli test check previews package
+.PHONY: help app cli test check previews walkthrough package
 
 help:
 	@echo "make app       Build the desktop app in build/ without launching it"
@@ -6,6 +6,7 @@ help:
 	@echo "make test      Run the Swift suite and the isolated CLI integration test"
 	@echo "make check     Check the repository, run tests and build both targets"
 	@echo "make previews  Render screenshots with a simulated account"
+	@echo "make walkthrough  Render the README GIFs with FFmpeg"
 	@echo "make package   Package the current Git commit in build/release/"
 
 app:
@@ -25,6 +26,9 @@ check:
 
 previews:
 	/bin/bash scripts/previews.sh
+
+walkthrough:
+	/bin/bash scripts/walkthrough.sh
 
 package:
 	/bin/bash scripts/package.sh
