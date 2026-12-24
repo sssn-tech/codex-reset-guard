@@ -25,7 +25,7 @@ GUARD_TEST_FULL_MINUTE=yes make test
 
 Keep the threshold comparison strict. Never raise the original cap or extend a session implicitly. Check login, quota, identity of the credit and expiry again before redemption. Do not retry an uncertain redemption. Add regression tests for behavior changes and update both user-facing languages.
 
-To refresh public screenshots, run `make previews` and review the diff. It uses an invented account in `tests/Preview.swift`. To regenerate the two README GIFs, install FFmpeg 7+ and run `make walkthrough`. The fixture in `tests/Walkthrough.swift` accelerates polling and simulates one redemption. Neither renderer reads a live account.
+To refresh public screenshots, run `make previews` and review the diff. It uses an invented account in `tests/Preview.swift`. With FFmpeg 7+ installed, run `make walkthrough` for the panel GIFs or `make cli-demo` for the terminal GIFs. The panel fixture accelerates polling and simulates one redemption. The terminal fixture shows commands and selected JSON fields from a simulated session. Neither renderer reads a live account.
 
 ## Packaging
 
@@ -37,5 +37,5 @@ Before tagging a release, check version consistency, review the changelog and ru
 
 - 可用中文或英文提交问题。请阅读[隐私与安全说明](SECURITY.md)，避免上传个人信息。
 - 在干净的工作目录运行 `make check`。完整到期测试运行 `GUARD_TEST_FULL_MINUTE=yes make test`。两者均使用模拟账号。
-- 修改用卡规则时请覆盖换号、过期、原始张数上限、确认与未知结果。UI 改动请同步中英文，并用 `make previews` 生成示例图。更新首页动图时，需准备 FFmpeg 7 或更高版本，再运行 `make walkthrough`。
+- 修改用卡规则时请覆盖换号、过期、原始张数上限、确认与未知结果。UI 改动请同步中英文，并用 `make previews` 生成示例图。更新动图需准备 FFmpeg 7 或更高版本。用 `make walkthrough` 生成面板演示，`make cli-demo` 生成独立 CLI 演示。
 - 在已提交且没有未提交修改的 Git 仓库运行 `make package`，产物位于 `build/release/`。脚本只在本地构建，不会自动发布。
