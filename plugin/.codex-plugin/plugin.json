@@ -1,6 +1,6 @@
 {
   "name": "codex-reset-guard",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Monitor Codex quota on macOS and use existing or newly granted resets within a fixed time and card budget.",
   "skills": "./skills/",
   "interface": {

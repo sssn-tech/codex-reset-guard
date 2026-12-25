@@ -6,7 +6,7 @@ Run long Codex tasks without constantly checking your quota. You decide how long
 
 **The included CLI runs on its own. No desktop app to install or open.** You can also monitor progress from the macOS menu bar or ask the Codex Skill to suggest a plan for your approval. This is an unofficial utility.
 
-[Download standalone CLI](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.0/codex-reset-guard-0.7.0-cli-macos-arm64.zip) · [Download desktop app](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.0/codex-reset-guard-0.7.0-macos-arm64.zip) · [All releases](https://github.com/sssn-tech/codex-reset-guard/releases)
+[Download standalone CLI](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.1/codex-reset-guard-0.7.1-cli-macos-arm64.zip) · [Download desktop app](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.1/codex-reset-guard-0.7.1-macos-arm64.zip) · [All releases](https://github.com/sssn-tech/codex-reset-guard/releases)
 
 <p align="center">
   <img src="docs/images/walkthrough-en.gif" width="900" alt="Simulated session. Start monitoring at 12%. When quota drops to 4%, below the 5% threshold, the guard redeems one credit, verifies a refill to 100%, and stops.">
@@ -32,6 +32,8 @@ Keep the included `codex-guard` client and `codex-guardd` background service in 
 </p>
 
 Enter the extracted directory, or run `make cli` from the repository root and open `build/cli`. Check your account, remaining quota, and available credits first.
+
+**Starting requires at least one available reset.** Set `--max` between 1 and `maxSelectable`. If you have no credits, refresh after receiving one.
 
 ```sh
 ./codex-guard refresh
@@ -77,7 +79,7 @@ The [Skill](plugin/skills/reset-guard/SKILL.md) instructs the agent to ask for c
 
 - **When a reset triggers.** The guard reads the lower of your main 5-hour and weekly quota windows and triggers strictly below the threshold, never when equal. Right before redeeming, it checks the account, signed-in user, live quota, and credit again.
 - **Extra confirmation.** Immediate-spend risk, thresholds above 10%, and permanent sessions trigger a single combined confirmation in the desktop app, and are called out before the `YES` prompt in interactive CLI runs.
-- **New credits.** You can start with zero credits and wait for new grants. The cap stays fixed. If you set a cap of two and use one, the guard can use only one more in that session, even if you receive three more.
+- **New credits.** The guard checks the inventory again before starting. [With zero credits](docs/images/zero-en.png) the panel shows zero and disables Start. New credits received during a session count toward its original cap. If you set a cap of two and use one, the guard can use only one more in that session, even if you receive three more.
 - **Stops and safety locks.** Monitoring stops when time runs out, the credit cap is reached, the account changes or a refill cannot be verified. If the outcome is uncertain, the guard locks further redemptions. Verify the result with the original account before unlocking.
 - **No guarantee against interruption.** Other devices share the same account quota, and local process detection cannot isolate a specific conversation. Sleep, dropped connections, rapid usage spikes, or rejected redemptions can still interrupt a task.
 

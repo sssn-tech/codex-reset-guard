@@ -22,8 +22,8 @@ if [[ ! -x "$bin" || -n "$(find Sources Icon.swift launch.sh codex-guard -newer 
 <key>CFBundleName</key><string>Codex 额度守护</string>
 <key>CFBundleExecutable</key><string>ResetGuard</string>
 <key>CFBundleIconFile</key><string>Guard.icns</string>
-<key>CFBundleVersion</key><string>12</string>
-<key>CFBundleShortVersionString</key><string>0.7.0</string>
+<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>0.7.1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

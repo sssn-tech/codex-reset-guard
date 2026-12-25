@@ -26,7 +26,20 @@ try:
     call("show", error="ui_unavailable")
     call("configure","--threshold","1",error="invalid_settings")
     call("configure","--duration","0d",error="invalid_duration")
-    start=("start","--threshold","3","--max","2","--account-suffix","123456")
+    assert s["maxSelectable"]==1 and s["maximum"]==1
+    call("configure","--max","2",error="invalid_maximum")
+    call("start","--threshold","3","--max","2","--allow-reset",error="invalid_maximum")
+    start=("start","--threshold","3","--max","1","--account-suffix","123456")
+    # The account changed after the last refresh. No cached count can authorize a start.
+    empty=here/"empty-inventory"
+    empty.touch()
+    blocked=call(*start,"--allow-reset","--allow-immediate",error="no_resets")
+    assert blocked["resets"]==blocked["maximum"]==blocked["maxSelectable"]==0
+    assert not blocked["canStart"] and not blocked["running"] and not blocked["immediate"]
+    call("configure","--max","1",error="no_resets")
+    assert not (here/"events.jsonl").exists()
+    empty.unlink()
+    assert call("refresh")["maximum"]==1
     call(*start,error="authorization_required")
     call(*start,"--allow-reset","--account-ref","wrong",error="account_changed")
     start=(*start,"--account-ref",s["accountRef"])
@@ -44,7 +57,7 @@ try:
     assert s["running"] and "sessionExpiresAt" not in s and "remainingSeconds" not in s
     call("stop")
     s=call(*start,"--duration","1m","--allow-reset","--interval","300")
-    assert s["sessionDuration"]=="1m" and s["remainingSeconds"] in (59,60) and s["remainingBudget"]==2
+    assert s["sessionDuration"]=="1m" and s["remainingSeconds"] in (59,60) and s["remainingBudget"]==1
     if os.environ["GUARD_TEST_FULL_MINUTE"]=="yes":
         time.sleep(60)
         # Check the receipt before querying status, since status also checks expiry.

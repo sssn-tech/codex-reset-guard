@@ -6,6 +6,12 @@ private let muted = Color(red: 0.34, green: 0.39, blue: 0.46)
 private let paper = Color(red: 0.946, green: 0.957, blue: 0.969)
 private let amber = Color(red: 0.68, green: 0.31, blue: 0.025)
 
+private struct GuardActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.82 : 1)
+    }
+}
+
 private struct MenuBarSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -51,7 +57,7 @@ struct Panel: View {
         return model.busy ? lang("正在读取账号…", "Reading account…") : lang("账号不可用", "Account unavailable")
     }
     private var resetCount: String {
-        guard let count = data?.rateLimitResetCredits?.availableCount else { return lang("重置卡  —", "Resets  —") }
+        guard let count = model.availableResets else { return lang("重置卡  —", "Resets  —") }
         return lang("重置卡  \(count) 张", count == 1 ? "1 reset" : "\(count) resets")
     }
 
@@ -153,7 +159,10 @@ struct Panel: View {
                 (lang("当前剩余","Remaining"),"\(left)%"),
                 (lang("触发阈值","Threshold"),"< \(t)%"),
                 (lang("本次上限","Limit"),lang("\(max) 张","\(max)"))
-            ]) { accept in model.respond(to:request.id,accept:accept) }
+            ]) { accept in
+                if accept { Task { await model.startFromPanel(accepting:request.id) } }
+                else { model.cancelProposal(request.id) }
+            }
         } else if reconciling {
             dialog(title:lang("核对用卡历史","Review reset history"),warning:"",
                    detail:lang("上次兑换结果未确认。请先到 Codex 用量历史中核对。解锁不会重试或自动开启守护。",
@@ -579,15 +588,20 @@ struct Panel: View {
             Divider()
             HStack {
                 Text(lang("本次最多使用", "Session limit"))
+                if !active, model.cap > 1 {
+                    Text(lang("可选 1–\(model.cap) 张","1–\(model.cap) available"))
+                        .font(.system(size:11)).foregroundStyle(muted)
+                }
                 Spacer()
                 countButton("minus", -1, model.maximum <= 1)
-                Text(lang("\(model.maximum) 张", model.maximum == 1 ? "1 reset" : "\(model.maximum) resets"))
+                Text(!active && (model.stale || model.availableResets == nil) ? "—" :
+                    lang("\(model.maximum) 张", model.maximum == 1 ? "1 reset" : "\(model.maximum) resets"))
                     .fontWeight(.semibold).monospacedDigit().frame(minWidth: 52)
                 countButton("plus", 1, model.maximum >= model.cap)
             }.disabled(active)
         }.buttonStyle(.plain).padding(.horizontal,15).padding(.vertical,11)
             .background(.white, in: RoundedRectangle(cornerRadius: 15))
-            .disabled(model.pending || confirming)
+            .disabled(model.pending || confirming || model.verifyingInventory)
     }
 
     private func durationChoice(_ value: GuardDuration?, _ width: CGFloat) -> some View {
@@ -702,7 +716,7 @@ struct Panel: View {
     }
 
     private func countButton(_ symbol: String, _ delta: Int, _ locked: Bool) -> some View {
-        Button { model.maximum += delta } label: {
+        Button { model.maximum += delta; model.note = nil } label: {
             Image(systemName:symbol).font(.system(size: 12, weight:.semibold))
                 .frame(width: 29, height: 29).background(paper,in:RoundedRectangle(cornerRadius: 8))
         }.disabled(locked).opacity(locked ? 0.45 : 1)
@@ -712,25 +726,32 @@ struct Panel: View {
         Button {
             if model.pending { reconciling = true }
             else if active { model.stop() }
-            else { editing = nil; model.requestStart() }
+            else { editing = nil; Task { await model.startFromPanel() } }
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: model.pending ? "list.bullet.clipboard" : active ? "stop.fill" : "play.fill")
+                Image(systemName: model.pending ? "list.bullet.clipboard" : active ? "stop.fill" : model.noCards ? "ticket" : "play.fill")
                     .font(.system(size: 12))
                 Text(model.pending ? lang("核对用卡记录", "Review reset history") :
                     model.committing ? lang("正在兑换…", "Redeeming…") :
+                    model.verifyingInventory ? lang("正在核对重置卡…","Checking resets…") :
+                    !active && model.noCards ? lang("暂无可用重置卡","No resets available") :
                     active ? lang("停止守护", "Stop monitoring") : spendNow ? lang("开始守护并立即用卡…", "Start and use 1 reset…") : lang("开始守护", "Start monitoring"))
                     .font(.system(size: 15, weight:.semibold)).contentTransition(.opacity)
-            }.foregroundStyle(.white).frame(maxWidth:.infinity, minHeight: 43)
-                .background(active ? Color(red:0.68,green:0.19,blue:0.16) : spendNow ? amber : teal, in: RoundedRectangle(cornerRadius: 12))
-        }.buttonStyle(.plain)
-            .disabled(actionDisabled).opacity(actionDisabled ? 0.48 : 1)
+            }.foregroundStyle(actionDisabled ? muted : .white).frame(maxWidth:.infinity, minHeight: 43)
+                .background(actionColor, in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(GuardActionStyle())
+            .disabled(actionDisabled)
+    }
+    private var actionColor: Color {
+        if actionDisabled { return Color(red:0.87, green:0.90, blue:0.93) }
+        if active { return Color(red:0.68,green:0.19,blue:0.16) }
+        return spendNow ? amber : teal
     }
     private var actionDisabled: Bool {
         model.committing || (model.pending ? (model.busy || !model.pendingForAccount) : (!active && !model.canStart))
     }
     private var warning: Bool {
-        model.pending || model.stale || model.historyError || model.duration == nil || (!active && model.immediate) || model.threshold == nil || (!active && model.uncommon)
+        model.pending || model.stale || model.historyError || model.duration == nil || (!active && (model.noCards || model.immediate)) || model.threshold == nil || (!active && model.uncommon)
     }
     private var hint: String {
         if model.pending && !model.pendingForAccount { return lang("请切回原账号并刷新，核对上次兑换后才能解锁。","Refresh with the original account to review and unlock.") }
@@ -748,13 +769,15 @@ struct Panel: View {
         if let issue = data?.issue(secondsNow()) { return lang(issue) }
         if model.stale { return lang("仅查询当前 Codex 账号，不会自动用卡。", "Checking this account. No reset will be used.") }
         if active { return lang("每 \(model.appliedSeconds) 秒检查，低于 \(threshold)% 时使用最早到期的卡。", "Every \(model.appliedSeconds)s · Below \(threshold)%, earliest expiry first.") }
+        if model.noCards {
+            return lang("新卡到账后，点「立即检查」更新可用张数。","When you get a new reset, click Check now.")
+        }
         if model.uncommon {
             return model.immediate ?
                 lang("此阈值不常用，二次确认后可能立即用卡。", "Unusual threshold. Confirming may use a reset now.") :
                 lang("此阈值高于 10%，开启前需要二次确认。", "Above 10%. An extra confirmation is required.")
         }
         if model.immediate { return lang("当前已低于 \(threshold)%，确认开启后可能立即用卡。", "Below \(threshold)%. Starting may use a reset immediately.") }
-        if model.waitingForCards { return lang("暂无可用卡，开启后等待新卡，最多用 \(model.maximum) 张。","No resets yet. Wait for new ones, up to \(model.maximum).") }
         return lang("低于 \(threshold)% 自动用卡，新卡也计入本次 \(model.maximum) 张上限。", "Below \(threshold)%, up to \(model.maximum) including new resets.")
     }
     private var footer: some View {

@@ -223,7 +223,6 @@ func sample(_ left: Int, cards: [String] = ["later","soon"], account: String? = 
             monitor.custom = String(value)
             precondition(!monitor.immediate && monitor.canStart)
             monitor.requestStart(cliAuthorized:true)
-            if let request = monitor.proposal { monitor.respond(to:request.id,accept:true) }
             await monitor.check()
             precondition(monitor.running && fake.redeemed.isEmpty)
             await monitor.check()
@@ -256,28 +255,28 @@ func sample(_ left: Int, cards: [String] = ["later","soon"], account: String? = 
         print("PASS — account decoding, same workspace user switch, routing mismatch, translated status")
         for (left,t,review) in [(8,3,false),(10,10,false),(50,10,false),(8,10,true),(20,11,true),(8,50,true)] {
             let fake = Fake()
-            fake.snapshots = [sample(left)]
+            fake.snapshots = Array(repeating:sample(left), count:4)
             let m = Monitor(journal:journal,isOpen:{true},client:{fake})
             await m.check()
             m.preset = nil
             m.custom = String(t)
-            m.requestStart()
+            await m.startFromPanel()
             precondition(m.confirming == review && m.running != review)
             if let request = m.proposal {
                 precondition(request.immediate == (left < t) && request.uncommon == (t > 10))
-                m.respond(to:request.id,accept:false)
+                m.cancelProposal(request.id)
                 precondition(!m.running && !m.confirming)
                 m.requestStart()
-                m.respond(to:request.id,accept:true)
+                await m.startFromPanel(accepting:request.id)
                 precondition(!m.running && m.confirming)
-                m.respond(to:m.proposal!.id,accept:true)
+                await m.startFromPanel(accepting:m.proposal!.id)
             }
             precondition(m.running && !m.confirming && fake.redeemed.isEmpty)
         }
         print("PASS — one-click starts, in-panel review for immediate or high threshold, cancelled/stale confirmation")
         do {
             let f = Fake()
-            f.snapshots = [sample(8)]
+            f.snapshots = Array(repeating:sample(8), count:5)
             let m = Monitor(journal:journal,isOpen:{true},client:{ f })
             await m.check()
             let suite = UUID().uuidString
@@ -337,9 +336,9 @@ func sample(_ left: Int, cards: [String] = ["later","soon"], account: String? = 
         precondition(rule.evaluate(sample(0),now:now) == .redeem("soon"))
         precondition(rule.evaluate(sample(8,hours:3),now:now) == .redeem("soon"))
         precondition(rule.evaluate(sample(0,reset:now),now:now) == .watch)
-        precondition(Session(sample(8),threshold:5,maximum:3,now:now) != nil)
+        precondition(Session(sample(8),threshold:5,maximum:3,now:now) == nil)
         precondition(Session(sample(8, cards:["expired"]),threshold:5,maximum:1,now:now) == nil)
-        precondition(Session(sample(8, cards:["x","x"]),threshold:5,maximum:2,now:now) != nil)
+        precondition(Session(sample(8, cards:["x","x"]),threshold:5,maximum:2,now:now) == nil)
         precondition(Session(sample(8,account:nil),threshold:5,maximum:1,now:now) == nil)
         precondition(Session(sample(-1),threshold:5,maximum:1,now:now) == nil)
         rule = Session(sample(8),threshold:10,maximum:1,now:now)!

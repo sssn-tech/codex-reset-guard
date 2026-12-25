@@ -21,16 +21,84 @@ func sessionTests(_ root: URL) async throws {
     }
     func monitor(_ fake:Fake) -> Monitor { Monitor(journal:journal,isOpen:{true},client:{fake}) }
     do {
+        let count = secondsNow()
+        var partial = sample(8, cards:["x","x","expired","y"])
+        precondition(partial.usableResetCount(count) == 2)
+        let details = partial.rateLimitResetCredits!.credits
+        partial.rateLimitResetCredits = Inventory(availableCount:1,credits:details)
+        precondition(partial.usableResetCount(count) == 1)
+        precondition(Session(partial,threshold:5,maximum:2,now:count) == nil)
+        partial.rateLimitResetCredits = Inventory(availableCount:0,credits:details)
+        precondition(partial.usableResetCount(count) == 0)
+        precondition(Session(partial,threshold:5,maximum:1,now:count) == nil)
+        partial.rateLimitResetCredits = Inventory(availableCount:2,credits:nil)
+        precondition(partial.usableResetCount(count) == nil)
+        precondition(Session(partial,threshold:5,maximum:1,now:count) == nil)
+        partial.rateLimitResetCredits = nil
+        precondition(Session(partial,threshold:5,maximum:1,now:count) == nil)
+    }
+    print("PASS — startup cap uses the lower of reported and verified unique unexpired credits")
+    do {
+        let f = Fake(), m = monitor(f)
+        let two = sample(8), one = sample(8,cards:["only"])
+        f.snapshots = [empty,two,one,two,empty,one,one]
+        await m.check()
+        precondition(m.maximum == 0 && !m.canStart && !m.immediate)
+        await m.startFromPanel()
+        precondition(!m.running && !m.confirming && f.snapshots.count == 6)
+        await m.checkNow()
+        precondition(m.cap == 2 && m.maximum == 1 && m.canStart)
+        m.maximum = 2
+        await m.startFromPanel()  // Only one card now. Never silently approve a smaller session.
+        precondition(m.cap == 1 && m.maximum == 1 && !m.running && m.latestEvent == nil)
+        await m.checkNow()
+        precondition(m.cap == 2 && m.maximum == 1)
+        await m.startFromPanel()
+        precondition(m.maximum == 0 && !m.canStart && !m.running && !m.confirming)
+        await m.checkNow()
+        precondition(m.maximum == 1 && !m.running)
+        await m.startFromPanel()
+        precondition(m.running && m.maximum == 1 && f.redeemed.isEmpty)
+        m.stop()
+        await m.checkNow() // Missing data on the next read must not leave a usable cached limit.
+        precondition(m.stale && !m.canStart && m.cap == 0 && m.maximum == 0)
+    }
+    do {
+        let f = Fake(), m = monitor(f)
+        f.snapshots = [low,low,empty]
+        await m.check()
+        await m.startFromPanel()
+        precondition(m.confirming && m.immediate)
+        await m.startFromPanel(accepting:m.proposal!.id)
+        precondition(!m.confirming && !m.running && m.maximum == 0 && m.latestEvent == nil)
+        precondition(f.redeemed.isEmpty && !journal.pending)
+    }
+    print("PASS — no card at launch or confirmation, decreasing inventory, recovery and stale cache")
+    do {
+        let f = Fake(), m = monitor(f)
+        f.snapshots = [sample(8),sample(8,account:"another")]
+        await m.check()
+        await m.startFromPanel()
+        precondition(!m.running && m.note?.en == Monitor.changedMessage.en)
+        f.snapshots = [sample(8,account:"another")]
+        f.onRead = { await MainActor.run { m.stop() } }
+        await m.startFromPanel()
+        precondition(!m.running && m.latestEvent == nil && f.redeemed.isEmpty)
+        f.onRead = nil
+    }
+    print("PASS — account change or cancellation during inventory check blocks activation")
+    do {
         let f = Fake(), m = monitor(f)
         var events = [GuardEvent]()
         m.notify = { event,_ in events.append(event) }
-        f.snapshots = [low,low,low,refill,empty,low,low,fresh,fresh,refill,low]
+        let two = sample(2,cards:["old","later"])
+        f.snapshots = [two,two,two,low,low,refill,empty,low,low,fresh,fresh,refill,low]
         await m.check()
         m.duration = .forever
         m.maximum = 2
-        m.requestStart()
+        await m.startFromPanel()
         precondition(m.confirming && !m.running)
-        m.respond(to:m.proposal!.id,accept:true)
+        await m.startFromPanel(accepting:m.proposal!.id)
         precondition(m.running && m.remainingSeconds == nil)
         m.now = { now.addingTimeInterval(10000000) }
         await m.check()
@@ -50,11 +118,13 @@ func sessionTests(_ root: URL) async throws {
     }
     do {
         let f = Fake(), m = monitor(f)
-        f.snapshots = [empty,empty,low,fresh,fresh,fresh,refill]
+        f.snapshots = [empty,low,low,fresh,fresh,fresh,refill]
         await m.check()
         m.requestStart()
-        precondition(m.running && m.waitingForCards && !m.confirming)
-        await m.check()
+        precondition(!m.running && !m.waitingForCards && !m.confirming && !m.canStart && m.maximum == 0)
+        await m.checkNow()
+        precondition(m.canStart && m.maximum == 1 && !m.running)
+        m.requestStart(cliAuthorized:true)
         await m.check() // old card disappeared during recheck, do not substitute another
         precondition(m.running && f.redeemed.isEmpty)
         await m.check()
@@ -118,7 +188,7 @@ func sessionTests(_ root: URL) async throws {
     print("PASS — user switch on manual refresh, original-account lock, legacy migration, recheck and unknown marker")
     do {
         let f = Fake(), m = monitor(f)
-        f.snapshots = [refill,refill]
+        f.snapshots = Array(repeating:sample(100),count:3)
         await m.check()
         let ledger = ResetHistory(directory:journal.directory,snapshot:refill)!
         let damaged = Data("broken".utf8)

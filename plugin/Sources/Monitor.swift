@@ -106,7 +106,23 @@ final class Monitor: ObservableObject {
         if let preset { return Threshold.range.contains(preset) ? preset : nil }
         return Threshold.parse(custom)
     }
-    @Published var maximum = 1
+    @Published private var selectedMaximum = 1
+    @Published private(set) var verifyingInventory = false
+    static let noCardsMessage = Message("没有可用重置卡。新卡到账后，请刷新再开启守护。",
+                                       "No resets available. Refresh when you get a new credit.")
+    var availableResets: Int? { snapshot?.usableResetCount(secondsNow()) }
+    var cap: Int { stale ? 0 : availableResets ?? 0 }
+    var noCards: Bool { !stale && availableResets == 0 }
+    // The current selection follows inventory. An authorized session keeps its
+    // original budget even if the number of remaining credits changes.
+    var maximum: Int {
+        get { session?.maximum ?? min(selectedMaximum, cap) }
+        set { if !running { selectedMaximum = newValue } }
+    }
+    private func reconcileSelection(reset: Bool = false) {
+        guard !running else { return }
+        selectedMaximum = reset ? 1 : max(1, min(selectedMaximum, cap))
+    }
     @Published var duration: GuardDuration? = .standard
     @Published var notificationState = "off"
     var toggleNotifications: (() -> Void)?
@@ -117,9 +133,8 @@ final class Monitor: ObservableObject {
     var now: () -> Date = { Date() }
     var remainingSeconds: Int? { term?.remaining(at:now()) }
     var waitingForCards: Bool {
-        guard let snapshot else { return false }
-        if let session { return session.candidate(snapshot,now:secondsNow()) == nil }
-        return snapshot.rateLimitResetCredits?.availableCount == 0
+        guard let session, let snapshot, used < session.maximum else { return false }
+        return session.candidate(snapshot,now:secondsNow()) == nil
     }
     @discardableResult
     func checkExpiry() -> Bool {
@@ -207,11 +222,48 @@ final class Monitor: ObservableObject {
         self.makeClient = client
     }
     var running: Bool { session != nil }
-    var immediate: Bool { !waitingForCards && (snapshot?.remaining ?? 101) < (threshold ?? 0) }
-    var cap: Int { Int(Int32.max) }
+    var immediate: Bool { cap > 0 && !waitingForCards && (snapshot?.remaining ?? 101) < (threshold ?? 0) }
     var canStart: Bool {
         !busy && !stale && !historyError && duration != nil && !pending && !running && !confirming && snapshot != nil && threshold != nil && interval.seconds != nil &&
-            snapshot?.issue(secondsNow()) == nil && maximum > 0 && maximum <= cap
+            snapshot?.issue(secondsNow()) == nil && maximum > 0 && selectedMaximum <= cap
+    }
+
+    // Read the account again before accepting a limit. Do not silently launch
+    // a smaller session if the displayed or approved number is no longer valid.
+    func verifyInventory(for requested: Int) async -> String? {
+        guard !busy, !running, !confirming, !pending else { return "busy" }
+        let identity = accountRef
+        let hadAccount = snapshot != nil
+        verifyingInventory = true
+        defer { verifyingInventory = false }
+        await check(readOnly:true)
+        guard verifyingInventory else { return "cancelled" }
+        guard !stale, let snapshot else { return "refresh_required" }
+        guard !hadAccount || identity == accountRef else {
+            note = Self.changedMessage
+            return "account_changed"
+        }
+        if noCards { return "no_resets" }
+        guard availableResets != nil, snapshot.issue(secondsNow()) == nil else { return "refresh_required" }
+        guard requested >= 1, requested <= cap else {
+            note = Message("当前仅有 \(cap) 张可用重置卡，请重新选择上限。",
+                           "Only \(cap) resets available. Review the limit before starting.")
+            return "invalid_maximum"
+        }
+        return nil
+    }
+
+    func startFromPanel(accepting id: UUID? = nil) async {
+        guard id == proposal?.id else { return }
+        let confirmed = proposal
+        if confirmed != nil { proposal = nil }
+        guard canStart, await verifyInventory(for:confirmed?.rule.maximum ?? maximum) == nil else { return }
+        if let confirmed, immediate == confirmed.immediate {
+            if loadHistory(preflight:true) { begin(confirmed) }
+        } else {
+            // A change in immediate-spend risk invalidates the old proposal.
+            requestStart()
+        }
     }
 
     // CLI consent is collected by the caller. The service still enforces the
@@ -229,14 +281,12 @@ final class Monitor: ObservableObject {
         proposal = request
         let id = request.id
         DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self] in
-            self?.respond(to:id, accept:false)
+            self?.cancelProposal(id)
         }
     }
 
-    func respond(to id: UUID, accept: Bool) {
-        guard let request = proposal, request.id == id else { return }
-        proposal = nil
-        if accept && loadHistory(preflight:true) { begin(request) }
+    func cancelProposal(_ id: UUID) {
+        if proposal?.id == id { proposal = nil }
     }
 
     private func begin(_ request: Proposal) {
@@ -245,7 +295,7 @@ final class Monitor: ObservableObject {
               maximum == rule.maximum, immediate == request.immediate,
               duration == request.duration, rule.matches(snapshot)
         else { return }
-        requireFirstCheck = !request.immediate && !waitingForCards
+        requireFirstCheck = !request.immediate
         failures = 0
         lastPoll = nil
         manualResult = nil
@@ -302,6 +352,7 @@ final class Monitor: ObservableObject {
 
     func stop(_ reason: Message = Message("已停止守护。", "Monitoring stopped."), event:GuardEvent = .stopped) {
         guard !committing else { return }
+        verifyingInventory = false
         if running {
             endedAt = now()
             emit(event,reason)
@@ -316,6 +367,7 @@ final class Monitor: ObservableObject {
         nextPoll = nil
         failures = 0
         session = nil
+        reconcileSelection()
         note = reason
     }
     // Do not rely on the account a stale window happens to display.
@@ -352,8 +404,10 @@ final class Monitor: ObservableObject {
         stale = false
         if let session, !session.matches(s) {
             stop(Self.changedMessage,event:.interrupted)
+            reconcileSelection(reset:true)
             return false
         }
+        reconcileSelection(reset:changed)
         return true
     }
     func check(readOnly: Bool = false) async {

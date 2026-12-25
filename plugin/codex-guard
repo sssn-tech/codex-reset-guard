@@ -64,7 +64,7 @@ def main():
         ("show","Show or launch the panel."),
         ("hide","Hide the panel. Requires background mode."),
         ("configure","Edit settings without starting."),
-        ("start","Start a capped session. Default 8 hours, including future resets."),
+        ("start","Start with at least one available reset. Default 8 hours."),
         ("stop","Stop monitoring or cancel a confirmation.")]:
         c=commands.add_parser(name,help=help_text,allow_abbrev=False)
         c.add_argument("--json",action="store_true",help=argparse.SUPPRESS)
@@ -74,7 +74,7 @@ def main():
             start=name=="start"
             c.add_argument("--threshold",type=int,required=start,help="Strictly below this remaining percentage (2–100)")
             c.add_argument("--duration",help="8h by default. Examples: 45m, 12h, 2d, forever")
-            c.add_argument("--max",type=int,dest="maximum",required=start,help="Maximum resets this session")
+            c.add_argument("--max",type=int,dest="maximum",required=start,help="Session limit, from 1 through the available reset count")
             c.add_argument("--interval","--interval-seconds",type=int,dest="intervalSeconds",help="Seconds between checks (1–300, default 60)")
             c.add_argument("--background",choices=("on","off"))
             c.add_argument("--pin",dest="pinned",choices=("on","off"))
@@ -111,7 +111,7 @@ def main():
             except (ConnectionRefusedError,FileNotFoundError): pass
         else: finish(dict(ok=False,error="app_unavailable"))
     if name=="status": finish(state)
-    if name=="start" and not state.get("serviceVersion"):
+    if name in ("start","configure") and "maximum" in req and "maxSelectable" not in state:
         finish(dict(ok=False,error="service_update_required"))
     if name=="show" and state.get("uiAvailable") is False and (HERE/"launch.sh").is_file():
         if state.get("running") or state.get("checking"):
@@ -150,9 +150,15 @@ def main():
         req["reviewed"]=True
     if name=="start" and not state.get("running") and not state.get("confirming"):
         # Only retry reads. Never resend a start or another write after a transport error.
-        if state.get("stale") or time.time()-state.get("updatedAt",0)>15:
+        if not req.get("allowReset") and sys.stdin.isatty():
             state=send({"command":"refresh"})
             if not state.get("ok"): finish(state)
+            if state.get("resets")==0:
+                finish(dict(state,ok=False,error="no_resets"))
+            if not state.get("maxSelectable"):
+                finish(dict(state,ok=False,error="refresh_required"))
+            if req["maximum"]>state["maxSelectable"]:
+                finish(dict(state,ok=False,error="invalid_maximum"))
         if state.get("accountRef"): req.setdefault("accountRef",state["accountRef"])
         if not req.get("allowReset"):
             if not sys.stdin.isatty():

@@ -25,9 +25,15 @@ private struct PreviewReader: Client {
         let profile = Identity(account:user,userId:"example",workspaceRouting:nil)
         let snapshot = Snapshot(identity:profile, accountId:"demo-A142B8",rateLimitsByLimitId:nil,
                                   rateLimits:bucket, rateLimitResetCredits:Inventory(availableCount:1,credits:[credit]))
-        for language in ["zh","en","active","active-en","retry","confirm","history","empty","manual","forever"] {
+        for language in ["zh","en","active","active-en","retry","confirm","history","empty","manual","forever","zero","zero-en","multiple"] {
             let model = Monitor(journal:journal,client:{ PreviewReader(snapshot:snapshot,fail:language == "retry") })
             model.snapshot = snapshot
+            if language.hasPrefix("zero") {
+                model.snapshot?.rateLimitResetCredits = Inventory(availableCount:0,credits:[])
+            } else if language == "multiple" {
+                let other = Credit(id:"second",resetType:"codexRateLimits",status:"available",expiresAt:secondsNow()+172800)
+                model.snapshot?.rateLimitResetCredits = Inventory(availableCount:2,credits:[credit,other])
+            }
             model.loadHistory()
             model.updated = Date()
             model.stale = false
@@ -41,7 +47,6 @@ private struct PreviewReader: Client {
             }
             if language == "forever" {
                 model.duration = .forever
-                model.maximum = 2
                 model.requestStart()
                 precondition(model.confirming)
             }

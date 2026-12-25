@@ -171,11 +171,13 @@ final class GuardApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         let tier = model.snapshot?.planLabel.map { " · " + $0 } ?? ""
         add(lang.title + tier + " · " + state)
         if let left = model.snapshot?.remaining {
-            let count = model.snapshot?.rateLimitResetCredits.map { String($0.availableCount) } ?? "—"
+            let count = model.availableResets.map(String.init) ?? "—"
             add(lang("剩余 \(left)% · 重置卡 \(count) 张","\(left)% left · \(count) resets") + (model.stale ? lang("（上次）"," (last seen)") : ""))
         }
-        if let threshold = model.threshold {
+        if model.running, let threshold = model.threshold {
             add(lang("低于 \(threshold)% · 已用 \(model.used)/\(model.maximum) 张","Below \(threshold)% · \(model.used)/\(model.maximum) used"))
+        } else if model.cap > 0, let threshold = model.threshold {
+            add(lang("低于 \(threshold)% · 最多 \(model.maximum) 张","Below \(threshold)% · Limit \(model.maximum)"))
         }
         if model.running, let term = model.term {
             add(lang("剩余时长 · ","Time left · ") + term.countdown(lang))
@@ -188,10 +190,11 @@ final class GuardApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         add(lang("立即检查","Check now"),#selector(checkNow),enabled:!model.busy && !model.confirming)
         add(lang("重置历史","Reset history"),#selector(history),enabled:!model.confirming)
         add(model.pinned ? lang("取消置顶","Unpin window") : lang("窗口置顶","Pin window"),#selector(pin))
-        if model.running || model.confirming {
+        if model.running || model.confirming || model.verifyingInventory {
             add(lang("停止守护","Stop monitoring"),#selector(stop),enabled:!model.committing)
         } else {
-            let title = model.immediate ? lang("开始守护并立即用卡…","Start and use a reset…") :
+            let title = model.noCards ? lang("暂无可用重置卡","No resets available") :
+                model.immediate ? lang("开始守护并立即用卡…","Start and use a reset…") :
                 (model.uncommon || model.duration == .forever) ? lang("开始守护…","Start monitoring…") : lang("开始守护","Start monitoring")
             add(title,#selector(start),enabled:model.canStart)
         }
@@ -204,7 +207,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         model.showingHistory = false
         Task { await model.checkNow() }
     }
-    @objc private func start() { showWindow(); model.requestStart() }
+    @objc private func start() { showWindow(); Task { await model.startFromPanel() } }
     @objc private func history() { showWindow(); model.openHistory() }
     @objc private func pin() { model.pinned.toggle() }
     @objc private func stop() { model.stop() }
@@ -221,7 +224,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         NSApp.setActivationPolicy(.accessory)
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if model.confirming { model.stop() }
+        if model.confirming || model.verifyingInventory { model.stop() }
         if model.background { hideWindow(); return false }
         model.stop()
         NSApp.terminate(nil)

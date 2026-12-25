@@ -33,7 +33,7 @@ final class Controller {
             "stale":m.stale, "confirming":m.confirming, "uncommonThreshold":m.uncommon,
             "immediate":m.immediate, "canStart":m.canStart, "pid":getpid()
         ]
-        fields["serviceVersion"] = "0.7.0"
+        fields["serviceVersion"] = "0.7.1"
         if s?.accountId != nil { fields["accountRef"] = m.accountRef.uuidString }
         fields["headless"] = headless
         fields["uiAvailable"] = uiAvailable
@@ -42,6 +42,7 @@ final class Controller {
         fields["lockedForCurrentAccount"] = m.pendingForAccount
         fields["duration"] = m.duration?.raw
         fields["waitingForCards"] = m.running && m.waitingForCards
+        fields["maxSelectable"] = m.cap
         fields["remainingBudget"] = m.running ? max(0,(m.session?.maximum ?? 0) - m.used) : 0
         fields["event"] = m.latestEvent?.rawValue
         fields["eventAt"] = m.latestEventAt.map { Int($0.timeIntervalSince1970) }
@@ -88,7 +89,7 @@ final class Controller {
             ["minutes":$0.windowDurationMins, "remaining":$0.left, "resetsAt":$0.resetsAt]
                 .compactMapValues { $0 }
         }
-        fields["resets"] = s?.rateLimitResetCredits?.availableCount
+        fields["resets"] = m.availableResets
         fields["expiresAt"] = s?.cards(secondsNow()).first?.expiresAt
         fields["plan"] = s?.bucket.planType
         fields["planLabel"] = s?.planLabel
@@ -96,7 +97,8 @@ final class Controller {
             fields["accountSuffix"] = s?.accountId.map { String($0.suffix(6)) }
         }
         fields["updatedAt"] = m.updated.map { Int($0.timeIntervalSince1970) }
-        fields["message"] = (m.note ?? s?.issue(secondsNow())).map { lang($0) }
+        let unavailable = !m.running && m.noCards ? Monitor.noCardsMessage : nil
+        fields["message"] = (m.note ?? s?.issue(secondsNow()) ?? unavailable).map { lang($0) }
         return (try? JSONSerialization.data(withJSONObject:fields, options:.sortedKeys)) ?? Data(#"{"ok":false,"error":"encoding"}"#.utf8)
     }
 
@@ -122,7 +124,7 @@ final class Controller {
             return reply()
         case "stop":
             guard !m.committing else { return reply("redemption_in_flight") }
-            if m.running || m.confirming { m.stop() }
+            if m.running || m.confirming || m.verifyingInventory { m.stop() }
             return reply()
         default: break
         }
@@ -156,19 +158,24 @@ final class Controller {
             guard !m.busy else { return reply("busy") }
             guard !m.pending else { return reply("locked") }
             if let t = req.threshold, !Threshold.range.contains(t) { return reply("invalid_threshold") }
-            if let max = req.maximum, max < 1 || max > m.cap { return reply("invalid_maximum") }
+            if let max = req.maximum, max < 1 || max > Int(Int32.max) { return reply("invalid_maximum") }
             if let ref = req.accountRef, m.accountRef.uuidString != ref { return reply("account_changed") }
             if let suffix = req.accountSuffix, m.snapshot?.accountId.map({ String($0.suffix(6)) }) != suffix {
                 return reply("account_changed")
             }
         }
         if let language = req.language, Language(rawValue: language) == nil { return reply("invalid_language") }
+        if start && (req.allowReset != true || req.threshold == nil || req.maximum == nil) {
+            return reply("authorization_required")
+        }
+        if let requested = req.maximum, let error = await m.verifyInventory(for:requested) {
+            return reply(error)
+        }
         if start {
-            guard req.allowReset == true, req.threshold != nil, req.maximum != nil else { return reply("authorization_required") }
             guard !m.stale, let s = m.snapshot, s.issue(secondsNow()) == nil, let left = s.remaining,
                   let t = req.threshold, let updated = m.updated, Date().timeIntervalSince(updated) < 90
             else { return reply("refresh_required") }
-            if left < t && !m.waitingForCards && req.allowImmediate != true { return reply("immediate_confirmation_required") }
+            if left < t && req.allowImmediate != true { return reply("immediate_confirmation_required") }
             if t > 10 && req.allowHigh != true { return reply("high_threshold_confirmation_required") }
 
         }

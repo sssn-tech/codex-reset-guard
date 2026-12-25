@@ -118,6 +118,14 @@ struct Snapshot: Decodable {
     }
     var remaining: Int? { windows.map(\.left).min() }
     func cards(_ now: Int) -> [Credit] { rateLimitResetCredits?.available(at: now) ?? [] }
+    // Both the account total and distinct, currently redeemable IDs must
+    // support a new budget. A missing inventory is different from zero.
+    func usableResetCount(_ now: Int) -> Int? {
+        guard let inventory = rateLimitResetCredits, inventory.availableCount >= 0 else { return nil }
+        if inventory.availableCount == 0 { return 0 }
+        guard inventory.credits != nil else { return nil }
+        return min(inventory.availableCount, cards(now).count)
+    }
     // Only reuse details on a non-triggering poll of the same account.
     func withCachedCards(from previous: Snapshot, threshold: Int) -> Snapshot? {
         guard let remaining, remaining >= threshold, let accountId,
@@ -142,7 +150,7 @@ struct Snapshot: Decodable {
             return Message("检测到其他用量限制，已停用自动兑换。", "Another usage limit applies. Auto-redeem is off.")
         }
         guard let count = rateLimitResetCredits?.availableCount else { return Message("暂时无法读取重置卡余额。", "Reset balance unavailable.") }
-        if count == 0 { return nil } // A session can wait for future grants.
+        if count == 0 { return nil } // An existing session may wait. Session.init gates new starts.
         if count < 0 || cards(now).isEmpty { return Message("无法核对有效的重置卡明细，请稍后刷新。", "Cannot verify available resets. Refresh later.") }
         return nil
     }
@@ -162,7 +170,7 @@ struct Session {
     init?(_ snapshot: Snapshot, threshold: Int, maximum: Int, now: Int) {
         guard let id = snapshot.accountId, snapshot.issue(now) == nil,
               Threshold.range.contains(threshold), maximum >= 1,
-              maximum <= Int(Int32.max)
+              let limit = snapshot.usableResetCount(now), maximum <= limit
         else { return nil }
         self.account = id
         self.userKey = snapshot.identity?.userKey

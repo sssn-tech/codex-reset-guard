@@ -96,7 +96,7 @@ actor AppServer: Client {
         if !initialized {
             guard child.executableURL != nil else { throw GuardError(Message("未找到 Codex，请安装 CLI 或检查 PATH。", "Codex not found. Install the CLI or check PATH.")) }
             try child.run()
-            let _: Empty = try call("initialize", ["clientInfo": ["name":"codex_quota_guard", "version":"0.7.0"], "capabilities": NSNull()])
+            let _: Empty = try call("initialize", ["clientInfo": ["name":"codex_quota_guard", "version":"0.7.1"], "capabilities": NSNull()])
             try send(["method":"initialized"])
             initialized = true
         }

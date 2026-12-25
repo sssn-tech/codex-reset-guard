@@ -6,7 +6,7 @@ Codex 跑长任务时，不必一直盯着剩余额度。你决定守护多久�
 
 **自带独立 CLI，只用终端就能运行，无需安装或打开守护面板。** 也可以在 macOS 菜单栏查看进度，或让 Codex Agent 推荐一套方案，等你确认后再开启。这是一款非官方工具。
 
-[下载独立 CLI](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.0/codex-reset-guard-0.7.0-cli-macos-arm64.zip) · [下载桌面版](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.0/codex-reset-guard-0.7.0-macos-arm64.zip) · [所有版本](https://github.com/sssn-tech/codex-reset-guard/releases)
+[下载独立 CLI](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.1/codex-reset-guard-0.7.1-cli-macos-arm64.zip) · [下载桌面版](https://github.com/sssn-tech/codex-reset-guard/releases/download/v0.7.1/codex-reset-guard-0.7.1-macos-arm64.zip) · [所有版本](https://github.com/sssn-tech/codex-reset-guard/releases)
 
 <p align="center">
   <img src="docs/images/walkthrough-zh.gif" width="900" alt="模拟演示。点击开始守护，额度从 12% 降到 4%，低于 5% 阈值后自动兑换 1 张卡，额度恢复到 100% 并结束本轮守护。">
@@ -34,6 +34,8 @@ Codex 跑长任务时，不必一直盯着剩余额度。你决定守护多久�
 下载独立包后进入解压目录。若从源码构建，先在仓库根目录运行 `make cli`，再进入 `build/cli`。
 
 先执行只读查询，核对当前账号、剩余额度和可用卡数。
+
+**至少有 1 张可用卡才能启动。** `--max` 可选 1 到 `maxSelectable`。没有卡时，新卡到账后再刷新即可。
 
 ```sh
 ./codex-guard refresh
@@ -77,7 +79,7 @@ codex plugin add codex-reset-guard@local-reset-tools
 
 - **何时触发**　取 5 小时与每周主额度窗口中较低的剩余比例，严格低于阈值才触发，等于阈值不动作。兑换前会再次核对账号、登录用户、实时额度和同一张卡。
 - **何时再次确认**　存在[立即用卡风险](docs/images/confirm.png)、阈值高于 10%，或选择[永久守护](docs/images/forever.png)时，桌面面板会汇总风险并弹出一次确认，交互式终端也会在 `YES` 确认前列出对应提示。
-- **预算与新卡**　手里没有卡也能开启守护，等待新卡到账。新卡不会增加本轮上限。例如上限为 2 张，已用 1 张，即使又收到 3 张，本轮最多再用 1 张。
+- **预算与新卡**　启动前会重新查询账号，最多只能选当前可用张数。[没有可用卡时](docs/images/zero.png)，面板显示 0 张并禁用开始按钮。守护中途收到的新卡仍可使用，但不会增加本轮上限。例如上限为 2 张，已用 1 张，即使又收到 3 张，本轮最多再用 1 张。
 - **何时停止或锁定**　达到张数上限、到期、换号或无法确认额度回升时停止。兑换结果不明时锁定用卡，不自动重试。请用原账号核对官方记录后再手动解锁。
 - **使用限制**　同账号的其他设备也可能消耗额度，守护无法区分具体对话。断网、休眠、短时间内大量消耗额度或服务端拒绝兑换，仍可能导致任务中断。
 
